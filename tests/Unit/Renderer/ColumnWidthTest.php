@@ -53,6 +53,15 @@ final class ColumnWidthTest extends TestCase
         $this->assertStringContainsString('.mj-column-per-33 { width:33.333333333333336% !important; max-width: 33.333333333333336%; }', $html);
     }
 
+    public function testGroupOutlookCellsHaveNoClass(): void
+    {
+        $html = $this->render('<mj-body><mj-section><mj-group><mj-column css-class="first"><mj-text>A</mj-text></mj-column><mj-column><mj-text>B</mj-text></mj-column></mj-group></mj-section></mj-body>');
+
+        $this->assertSame(2, substr_count($html, '<td style="vertical-align:top;width:300px;">'));
+        $this->assertStringNotContainsString('first-outlook', $html);
+        $this->assertStringContainsString('class="mj-column-per-50 mj-outlook-group-fix first"', $html);
+    }
+
     public function testPixelColumnInGroupKeepsSixDecimalsOnMobile(): void
     {
         $html = $this->render('<mj-body><mj-section><mj-group><mj-column width="200px"><mj-text>A</mj-text></mj-column><mj-column width="400px"><mj-text>B</mj-text></mj-column></mj-group></mj-section></mj-body>');

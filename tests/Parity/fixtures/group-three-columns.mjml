@@ -2,7 +2,7 @@
   <mj-body>
     <mj-section>
       <mj-group>
-        <mj-column>
+        <mj-column css-class="first">
           <mj-text>Column 1 in Group</mj-text>
         </mj-column>
         <mj-column>

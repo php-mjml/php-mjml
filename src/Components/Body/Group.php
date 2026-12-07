@@ -16,7 +16,6 @@ namespace PhpMjml\Components\Body;
 use PhpMjml\Component\BodyComponent;
 use PhpMjml\Component\ComponentInterface;
 use PhpMjml\Helper\ConditionalTag;
-use PhpMjml\Helper\CssHelper;
 use PhpMjml\Helper\JsNumber;
 use PhpMjml\Helper\WidthParser;
 
@@ -204,11 +203,7 @@ final class Group extends BodyComponent
     {
         $elementWidth = $this->getElementWidth($child, $groupWidth);
 
-        $cssClass = $child->getAttribute('css-class');
-        $outlookClass = (null !== $cssClass && '' !== $cssClass)
-            ? CssHelper::suffixCssClasses($cssClass, 'outlook')
-            : null;
-
+        // Unlike mj-section, mj-group gives its Outlook cells no "-outlook" class
         $tdAttributes = [
             'style' => [
                 'align' => $child->getAttribute('align'),
@@ -216,11 +211,6 @@ final class Group extends BodyComponent
                 'width' => $elementWidth,
             ],
         ];
-
-        // Only add class attribute if it has a value (avoids empty class="")
-        if (null !== $outlookClass && '' !== $outlookClass) {
-            $tdAttributes['class'] = $outlookClass;
-        }
 
         return ConditionalTag::START_CONDITIONAL
             .\sprintf('<td %s>', $this->htmlAttributes($tdAttributes))
