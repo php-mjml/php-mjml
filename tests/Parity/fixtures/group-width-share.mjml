@@ -1,0 +1,9 @@
+<mjml>
+  <mj-body width="550px">
+    <mj-section>
+      <mj-group><mj-column><mj-text>A</mj-text></mj-column></mj-group>
+      <mj-group><mj-column><mj-text>B</mj-text></mj-column></mj-group>
+      <mj-group><mj-column><mj-text>C</mj-text></mj-column></mj-group>
+    </mj-section>
+  </mj-body>
+</mjml>

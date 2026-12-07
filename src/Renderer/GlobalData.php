@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace PhpMjml\Renderer;
 
+use PhpMjml\Helper\JsNumber;
+
 /**
  * Shared global data that persists across context clones.
  *
@@ -80,7 +82,7 @@ final class GlobalData
             return;
         }
 
-        $parsedWidth = $data['parsedWidth'];
+        $parsedWidth = JsNumber::toString($data['parsedWidth']);
         $unit = $data['unit'];
 
         $cssValue = match ($unit) {
