@@ -17,6 +17,7 @@ use PhpMjml\Component\BodyComponent;
 use PhpMjml\Component\ComponentInterface;
 use PhpMjml\Helper\ConditionalTag;
 use PhpMjml\Helper\CssHelper;
+use PhpMjml\Helper\JsNumber;
 use PhpMjml\Helper\WidthParser;
 
 /**
@@ -168,6 +169,35 @@ final class Group extends BodyComponent
         }
 
         return $output;
+    }
+
+    /**
+     * Unlike mj-column, mj-group does not round its Outlook width.
+     */
+    private function getWidthAsPixel(): string
+    {
+        $parsed = $this->getParsedWidth();
+
+        if ('%' === $parsed['unit']) {
+            return JsNumber::toString($this->getContainerWidth() * $parsed['parsedWidth'] / 100).'px';
+        }
+
+        return JsNumber::toString($parsed['parsedWidth']).'px';
+    }
+
+    /**
+     * Unlike mj-column, mj-group names its class after the integer part of its width
+     * while its media query keeps the exact width.
+     */
+    private function getColumnClass(): string
+    {
+        $parsed = $this->getParsedWidth();
+
+        $className = ('%' === $parsed['unit'] ? 'mj-column-per-' : 'mj-column-px-').(int) $parsed['parsedWidth'];
+
+        $this->context?->addMediaQuery($className, $parsed);
+
+        return $className;
     }
 
     private function renderWrappedChild(ComponentInterface $child, int $groupWidth): string
