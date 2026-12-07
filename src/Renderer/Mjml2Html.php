@@ -250,7 +250,14 @@ final class Mjml2Html
         }
 
         $errors = [];
-        $html = CssInliner::inline($html, $inlineStyles, $errors, $context->renderOptions->maxInlineCssRules);
+        $html = CssInliner::inline(
+            $html,
+            $inlineStyles,
+            $errors,
+            $context->renderOptions->maxInlineCssRules,
+            ['lang' => $context->getLang(), 'dir' => $context->getDir()],
+            $context->globalData->bodyAttributes,
+        );
 
         foreach ($errors as $error) {
             $context->globalData->addError($error);

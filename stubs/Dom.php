@@ -22,6 +22,7 @@ class Node
 {
     public readonly string $nodeName;
     public readonly ?string $textContent;
+    public readonly ?Node $parentNode;
     /** @var NodeList<Node> */
     public readonly NodeList $childNodes;
 }
