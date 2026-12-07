@@ -143,4 +143,59 @@ MJML;
             'Unused font should not be loaded'
         );
     }
+
+    public function testFontOverriddenByInlineStyleIsStillLoaded(): void
+    {
+        $mjml = <<<'MJML'
+<mjml>
+  <mj-head>
+    <mj-font name="Raleway" href="https://fonts.googleapis.com/css?family=Raleway" />
+    <mj-style inline="inline">.title div { font-family: Georgia, serif !important; }</mj-style>
+  </mj-head>
+  <mj-body>
+    <mj-section>
+      <mj-column>
+        <mj-text css-class="title" font-family="Raleway, sans-serif">Hello</mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>
+MJML;
+
+        $html = $this->renderer->render($mjml)->html;
+
+        $this->assertStringContainsString('font-family: Georgia, serif;', $html);
+        $this->assertStringContainsString(
+            '<link href="https://fonts.googleapis.com/css?family=Raleway" rel="stylesheet" type="text/css">',
+            $html,
+            'MJML picks the fonts before inlining, so the overridden font is still loaded'
+        );
+    }
+
+    public function testFontUsedOnlyInInlineStyleIsLoaded(): void
+    {
+        $mjml = <<<'MJML'
+<mjml>
+  <mj-head>
+    <mj-font name="Raleway" href="https://fonts.googleapis.com/css?family=Raleway" />
+    <mj-style inline="inline">.title div { font-family: Raleway, sans-serif; }</mj-style>
+  </mj-head>
+  <mj-body>
+    <mj-section>
+      <mj-column>
+        <mj-text css-class="title" font-family="Arial, sans-serif">Hello</mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>
+MJML;
+
+        $html = $this->renderer->render($mjml)->html;
+
+        $this->assertStringContainsString(
+            '<link href="https://fonts.googleapis.com/css?family=Raleway" rel="stylesheet" type="text/css">',
+            $html,
+            'A font named in the inline CSS is loaded'
+        );
+    }
 }
