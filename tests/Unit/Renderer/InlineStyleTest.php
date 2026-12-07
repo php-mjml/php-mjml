@@ -101,6 +101,32 @@ MJML;
         $this->assertGreaterThanOrEqual(2, $matchCount, 'Expected background-color:yellow inlined on at least 2 elements with class "highlight"');
     }
 
+    public function testInlineStyleMatchesTheBodyCssClass(): void
+    {
+        $mjml = <<<'MJML'
+<mjml>
+  <mj-head>
+    <mj-style inline="inline">
+      .footer div { color: #0000ff !important; }
+      .dark .footer div { color: #ffffff !important; }
+    </mj-style>
+  </mj-head>
+  <mj-body css-class="dark">
+    <mj-section css-class="footer">
+      <mj-column>
+        <mj-text>Thank you</mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>
+MJML;
+
+        $result = $this->renderer->render($mjml);
+
+        $this->assertStringContainsString('color: #ffffff;">Thank you</div>', $result->html);
+        $this->assertStringNotContainsString('#0000ff', $result->html);
+    }
+
     public function testNonInlineStyleIsNotInlinedButInHead(): void
     {
         $mjml = <<<'MJML'

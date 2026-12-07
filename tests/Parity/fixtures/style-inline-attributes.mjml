@@ -1,0 +1,20 @@
+<mjml>
+  <mj-head>
+    <mj-style inline="inline">
+      .logo img { width: 120px !important; height: 40px !important; }
+      .price td { text-align: right; background-color: #eeeeee; }
+    </mj-style>
+  </mj-head>
+  <mj-body>
+    <mj-section>
+      <mj-column>
+        <mj-image css-class="logo" src="https://example.com/logo.png" alt="Logo" width="300px" />
+      </mj-column>
+    </mj-section>
+    <mj-section css-class="price">
+      <mj-column>
+        <mj-text>100 EUR</mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>
