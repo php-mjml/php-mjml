@@ -13,7 +13,9 @@ declare(strict_types=1);
 
 namespace PhpMjml\Helper;
 
+use PhpMjml\Security\InlineCssBudget;
 use PhpMjml\Security\LimitExceededException;
+use PhpMjml\Security\UrlValidator;
 
 /**
  * Inlines CSS rules into matching HTML elements' style attributes.
@@ -51,7 +53,7 @@ final class CssInliner
 
     private const STYLE_TO_ATTRIBUTE = [
         'background-color' => 'bgcolor',
-        'background-image' => 'background',
+        'background-image' => self::BACKGROUND_ATTRIBUTE,
         'text-align' => 'align',
         'vertical-align' => 'valign',
     ];
@@ -62,6 +64,13 @@ final class CssInliner
     private const IMPORTANT_RANK = 2;
 
     private const STYLE_ATTRIBUTE_SOURCE = -1;
+
+    private const BACKGROUND_ATTRIBUTE = 'background';
+
+    /** Each nested :not() is analyzed again, so deeper selectors are reported instead of matched. */
+    private const MAX_NOT_DEPTH = 10;
+
+    private const VARIABLE_CALL = '/var\s*\(/i';
 
     /** A CSS function call without nested calls, as Juice resolves var() in: name, first argument, fallback. */
     private const FUNCTION_CALL = '/([a-z\-]+)\s*\(\s*([^\(\)]*?)\s*(?:,\s*([^\(\)]*?)\s*)?\s*\)/i';
@@ -78,13 +87,15 @@ final class CssInliner
      * @param int|null              $maxRules       Maximum number of rules (each is matched against the whole document)
      * @param array<string, string> $htmlAttributes Attributes of the <html> element around the HTML
      * @param array<string, string> $bodyAttributes Attributes of the <body> element around the HTML
+     * @param InlineCssBudget       $budget         Limits the declarations and var() expansion of this call
+     * @param UrlValidator|null     $urlValidator   Validates URLs copied to background attributes, null to copy all
      *
      * @throws LimitExceededException
      */
-    public static function inline(string $html, array $cssStrings, array &$errors, ?int $maxRules = null, array $htmlAttributes = [], array $bodyAttributes = []): string
+    public static function inline(string $html, array $cssStrings, array &$errors, ?int $maxRules = null, array $htmlAttributes = [], array $bodyAttributes = [], InlineCssBudget $budget = new InlineCssBudget(), ?UrlValidator $urlValidator = null): string
     {
         // MJML hands Juice the inline styles joined into one stylesheet.
-        $rules = self::parseRules(implode('', $cssStrings));
+        $rules = self::parseRules(implode('', $cssStrings), $budget);
 
         if (null !== $maxRules && \count($rules) > $maxRules) {
             throw LimitExceededException::create('inline CSS rule count', \count($rules), $maxRules);
@@ -99,16 +110,16 @@ final class CssInliner
             .'</body></html>';
 
         if (class_exists(\Dom\HTMLDocument::class)) {
-            return self::inlineWithNativeDom($wrappedHtml, $rules, $errors);
+            return self::inlineWithNativeDom($wrappedHtml, $rules, $errors, $budget, $urlValidator);
         }
 
-        return self::inlineWithCrawler($wrappedHtml, $rules, $errors);
+        return self::inlineWithCrawler($wrappedHtml, $rules, $errors, $budget, $urlValidator);
     }
 
     /**
      * Parse CSS text into an array of selector/declarations pairs.
      *
-     * @deprecated since 0.3.2, unused by inline(), which parses at-rules, quotes and parentheses
+     * @deprecated since 0.4.0, unused by inline(), which parses at-rules, quotes and parentheses
      *
      * @return list<array{selector: string, declarations: string}>
      */
@@ -149,7 +160,7 @@ final class CssInliner
     /**
      * Merge new CSS declarations into existing inline style.
      *
-     * @deprecated since 0.3.2, unused by inline(): an existing property always wins here, while
+     * @deprecated since 0.4.0, unused by inline(): an existing property always wins here, while
      *             Juice lets an !important declaration override the style attribute
      */
     public static function mergeStyles(string $existing, string $new): string
@@ -190,7 +201,7 @@ final class CssInliner
      * @param list<Rule>   $rules
      * @param list<string> $errors
      */
-    private static function inlineWithNativeDom(string $wrappedHtml, array $rules, array &$errors): string
+    private static function inlineWithNativeDom(string $wrappedHtml, array $rules, array &$errors, InlineCssBudget $budget, ?UrlValidator $urlValidator): string
     {
         $document = \Dom\HTMLDocument::createFromString($wrappedHtml, \LIBXML_COMPACT | \LIBXML_NOERROR, 'UTF-8');
 
@@ -200,7 +211,7 @@ final class CssInliner
             } catch (\DOMException $e) {
                 throw new \InvalidArgumentException($e->getMessage(), 0, $e);
             }
-        }, $errors);
+        }, $errors, $budget, $urlValidator);
 
         $root = $document->querySelector('mjml-root');
         \assert($root instanceof \Dom\Element);
@@ -228,7 +239,7 @@ final class CssInliner
      * @param list<Rule>   $rules
      * @param list<string> $errors
      */
-    private static function inlineWithCrawler(string $wrappedHtml, array $rules, array &$errors): string
+    private static function inlineWithCrawler(string $wrappedHtml, array $rules, array &$errors, InlineCssBudget $budget, ?UrlValidator $urlValidator): string
     {
         $crawler = new \Symfony\Component\DomCrawler\Crawler($wrappedHtml);
 
@@ -246,7 +257,7 @@ final class CssInliner
             } catch (\Symfony\Component\CssSelector\Exception\ExceptionInterface $e) {
                 throw new \InvalidArgumentException($e->getMessage(), 0, $e);
             }
-        }, $errors);
+        }, $errors, $budget, $urlValidator);
 
         return $crawler->filter('mjml-root')->html();
     }
@@ -256,19 +267,19 @@ final class CssInliner
      * @param \Closure(string): iterable<\Dom\Element|\DOMElement> $querySelectorAll throws \InvalidArgumentException for an invalid selector
      * @param list<string>                                         $errors
      */
-    private static function applyRules(array $rules, \Closure $querySelectorAll, array &$errors): void
+    private static function applyRules(array $rules, \Closure $querySelectorAll, array &$errors, InlineCssBudget $budget, ?UrlValidator $urlValidator): void
     {
         /** @var Edited $edited */
         $edited = [];
 
         foreach ($rules as $source => $rule) {
-            $selector = self::analyzeSelector($rule['selector']);
-
-            if ($selector['skipped']) {
-                continue;
-            }
-
             try {
+                $selector = self::analyzeSelector($rule['selector']);
+
+                if ($selector['skipped']) {
+                    continue;
+                }
+
                 $elements = $querySelectorAll($rule['selector']);
             } catch (\InvalidArgumentException $e) {
                 $errors[] = \sprintf(
@@ -279,30 +290,39 @@ final class CssInliner
                 continue;
             }
 
+            // Built once per rule, so all matching elements share the same arrays
+            $properties = [];
+
+            foreach ($rule['declarations'] as $declaration) {
+                $properties[] = [$declaration['name'], [
+                    'value' => $declaration['value'],
+                    'rank' => [$declaration['important'] ? self::IMPORTANT_RANK : 0, ...$selector['specificity'], $declaration['position']],
+                    'source' => $source,
+                ]];
+            }
+
             foreach ($elements as $element) {
                 if (\in_array(strtolower((string) $element->localName), self::NON_VISUAL_ELEMENTS, true)) {
                     continue;
                 }
 
                 $id = spl_object_id($element);
-                $edited[$id] ??= ['element' => $element, 'properties' => self::styleAttributeProperties($element)];
+                $edited[$id] ??= ['element' => $element, 'properties' => self::styleAttributeProperties($element, $budget)];
 
-                foreach ($rule['declarations'] as $declaration) {
-                    self::addProperty($edited[$id]['properties'], $declaration['name'], [
-                        'value' => $declaration['value'],
-                        'rank' => [$declaration['important'] ? self::IMPORTANT_RANK : 0, ...$selector['specificity'], $declaration['position']],
-                        'source' => $source,
-                    ]);
+                $budget->spendDeclarations(\count($properties));
+
+                foreach ($properties as [$name, $property]) {
+                    self::addProperty($edited[$id]['properties'], $name, $property);
                 }
             }
         }
 
         foreach (array_keys($edited) as $id) {
-            self::writeStyleAttribute($id, $edited);
+            self::writeStyleAttribute($id, $edited, $budget);
         }
 
         foreach ($edited as $entry) {
-            self::writeAttributes($entry['element'], $entry['properties']);
+            self::writeAttributes($entry['element'], $entry['properties'], $errors, $urlValidator);
         }
     }
 
@@ -311,11 +331,11 @@ final class CssInliner
      *
      * @return array<string, non-empty-list<Property>>
      */
-    private static function styleAttributeProperties(\Dom\Element|\DOMElement $element): array
+    private static function styleAttributeProperties(\Dom\Element|\DOMElement $element, InlineCssBudget $budget): array
     {
         $properties = [];
 
-        foreach (self::parseDeclarationList((string) $element->getAttribute('style')) as $index => $declaration) {
+        foreach (self::parseDeclarationList((string) $element->getAttribute('style'), $budget) as $index => $declaration) {
             self::addProperty($properties, $declaration['name'], [
                 'value' => $declaration['value'],
                 'rank' => [self::STYLE_ATTRIBUTE_RANK + ($declaration['important'] ? self::IMPORTANT_RANK : 0), 0, 0, 0, $index],
@@ -332,7 +352,7 @@ final class CssInliner
      */
     private static function addProperty(array &$properties, string $name, array $property): void
     {
-        $current = $properties[$name][0] ?? null;
+        $current = isset($properties[$name]) ? self::winner($properties[$name]) : null;
 
         if (null === $current) {
             $properties[$name] = [$property];
@@ -353,36 +373,51 @@ final class CssInliner
         }
 
         // A property repeated within one block keeps every value (a fallback, such as a gradient after a colour).
-        array_unshift($properties[$name], $property);
+        $properties[$name][] = $property;
+    }
+
+    /**
+     * Values are added in ascending rank, so the last one wins.
+     *
+     * @param non-empty-list<Property> $values
+     *
+     * @return Property
+     */
+    private static function winner(array $values): array
+    {
+        return $values[array_key_last($values)];
     }
 
     /**
      * @param Edited $edited
      */
-    private static function writeStyleAttribute(int $id, array &$edited): void
+    private static function writeStyleAttribute(int $id, array &$edited, InlineCssBudget $budget): void
     {
         $declarations = [];
 
         foreach ($edited[$id]['properties'] as $name => $values) {
-            foreach ($values as $index => $property) {
-                $declarations[] = ['name' => $name, 'index' => $index, 'rank' => $property['rank']];
+            foreach ($values as $property) {
+                $declarations[] = ['name' => $name, 'property' => $property];
             }
         }
 
-        usort($declarations, static fn (array $a, array $b): int => $a['rank'] <=> $b['rank']);
+        usort($declarations, static fn (array $a, array $b): int => $a['property']['rank'] <=> $b['property']['rank']);
 
         $parts = [];
+        $resolved = [];
 
-        foreach ($declarations as $declaration) {
-            $name = $declaration['name'];
-
+        foreach ($declarations as ['name' => $name, 'property' => $property]) {
             if ('content' === $name || str_starts_with($name, '--')) {
                 continue;
             }
 
-            $value = self::resolveVariables($edited[$id]['properties'][$name][$declaration['index']]['value'], $edited[$id]['element'], $edited);
-            $edited[$id]['properties'][$name][$declaration['index']]['value'] = $value;
-            $parts[] = $name.': '.str_replace('"', "'", $value).';';
+            $property['value'] = self::resolveVariables($property['value'], $edited[$id]['element'], $edited, $budget);
+            $resolved[$name][] = $property;
+            $parts[] = $name.': '.str_replace('"', "'", $property['value']).';';
+        }
+
+        foreach ($resolved as $name => $values) {
+            $edited[$id]['properties'][$name] = $values;
         }
 
         if ([] !== $parts) {
@@ -392,15 +427,16 @@ final class CssInliner
 
     /**
      * @param array<string, non-empty-list<Property>> $properties
+     * @param list<string>                            $errors
      */
-    private static function writeAttributes(\Dom\Element|\DOMElement $element, array $properties): void
+    private static function writeAttributes(\Dom\Element|\DOMElement $element, array $properties, array &$errors, ?UrlValidator $urlValidator): void
     {
         $tagName = strtolower((string) $element->localName);
         $isTableElement = \in_array($tagName, self::TABLE_ELEMENTS, true);
 
         if (\in_array($tagName, self::DIMENSION_ELEMENTS, true)) {
             foreach (['width', 'height'] as $dimension) {
-                $value = $properties[$dimension][0]['value'] ?? null;
+                $value = isset($properties[$dimension]) ? self::winner($properties[$dimension])['value'] : null;
 
                 if (null === $value) {
                     continue;
@@ -425,13 +461,18 @@ final class CssInliner
                 continue;
             }
 
-            $value = $values[0]['value'];
+            $value = self::winner($values)['value'];
 
-            if ('background' === $attribute && str_starts_with($value, 'url(')) {
+            if (self::BACKGROUND_ATTRIBUTE === $attribute && str_starts_with($value, 'url(')) {
                 $value = (string) preg_replace('/^url\(([\'"]?)([^\'"]+)\1\)$/', '$2', $value);
             }
 
             if (1 === preg_match('/(linear|radial)-gradient\(/i', $value)) {
+                continue;
+            }
+
+            if (self::BACKGROUND_ATTRIBUTE === $attribute && null !== $urlValidator && !$urlValidator->isValid($value)) {
+                $errors[] = \sprintf('mj-style inline: URL "%s" in "%s" is not allowed and was not copied to the "%s" attribute', $value, $name, $attribute);
                 continue;
             }
 
@@ -444,9 +485,9 @@ final class CssInliner
      *
      * @param Edited $edited
      */
-    private static function resolveVariables(string $value, \Dom\Element|\DOMElement $element, array $edited): string
+    private static function resolveVariables(string $value, \Dom\Element|\DOMElement $element, array $edited, InlineCssBudget $budget): string
     {
-        if (!str_contains($value, '(')) {
+        if (1 !== preg_match(self::VARIABLE_CALL, $value)) {
             return $value;
         }
 
@@ -456,8 +497,11 @@ final class CssInliner
 
         // Each pass replaces one call; the bound stops a custom property that refers to itself.
         for ($pass = 0; $pass < 1000 && 1 === preg_match(self::FUNCTION_CALL, $value, $match); ++$pass) {
+            // Every pass copies the value, so its length measures both the time and the memory spent
+            $budget->spendVariableBytes(\strlen($value));
+
             if ('var' === strtolower($match[1])) {
-                $resolved = self::findVariable($match[2], $element, $edited) ?? ('' !== ($match[3] ?? '') ? $match[3] : null);
+                $resolved = self::findVariable($match[2], $element, $edited, $budget) ?? ('' !== ($match[3] ?? '') ? $match[3] : null);
 
                 if (null !== $resolved) {
                     $value = self::replaceFirst($match[0], $resolved, $value);
@@ -480,13 +524,15 @@ final class CssInliner
     /**
      * @param Edited $edited
      */
-    private static function findVariable(string $name, \Dom\Element|\DOMElement $element, array $edited): ?string
+    private static function findVariable(string $name, \Dom\Element|\DOMElement $element, array $edited, InlineCssBudget $budget): ?string
     {
         for ($node = $element; $node instanceof \Dom\Element || $node instanceof \DOMElement; $node = $node->parentNode) {
-            $value = $edited[spl_object_id($node)]['properties'][$name][0]['value'] ?? null;
+            // Walking up a deeply nested document costs time as well
+            $budget->spendVariableBytes(1);
+            $values = $edited[spl_object_id($node)]['properties'][$name] ?? null;
 
-            if (null !== $value) {
-                return $value;
+            if (null !== $values) {
+                return self::winner($values)['value'];
             }
         }
 
@@ -497,9 +543,15 @@ final class CssInliner
      * Juice's specificity (ids; classes and attributes; tags and pseudo-classes) and whether Juice skips the rule.
      *
      * @return array{specificity: array{int, int, int}, skipped: bool}
+     *
+     * @throws \InvalidArgumentException when :not() is nested too deeply
      */
-    private static function analyzeSelector(string $selector): array
+    private static function analyzeSelector(string $selector, int $notDepth = 0): array
     {
+        if ($notDepth > self::MAX_NOT_DEPTH) {
+            throw new \InvalidArgumentException(\sprintf(':not() is nested more than %d levels deep', self::MAX_NOT_DEPTH));
+        }
+
         $ids = $classes = $tags = 0;
         $skipped = false;
         $length = \strlen($selector);
@@ -532,7 +584,7 @@ final class CssInliner
                 $skipped = $skipped || \in_array($name, self::IGNORED_PSEUDOS, true) || \in_array($name, self::PSEUDO_ELEMENTS, true);
 
                 if ('not' === $name && null !== $argument) {
-                    $negated = self::analyzeSelector(self::splitTopLevel($argument, ',')[0]);
+                    $negated = self::analyzeSelector(self::splitTopLevel($argument, ',')[0], $notDepth + 1);
                     $ids += $negated['specificity'][0];
                     $classes += $negated['specificity'][1];
                     $tags += $negated['specificity'][2];
@@ -558,7 +610,7 @@ final class CssInliner
      *
      * @return list<Rule>
      */
-    private static function parseRules(string $css): array
+    private static function parseRules(string $css, InlineCssBudget $budget): array
     {
         $css = (string) preg_replace('/\/\*.*?\*\//s', '', $css);
         $length = \strlen($css);
@@ -590,7 +642,7 @@ final class CssInliner
 
             $declarations = [];
 
-            foreach (self::parseDeclarationList($body) as $declaration) {
+            foreach (self::parseDeclarationList($body, $budget) as $declaration) {
                 $declarations[] = $declaration + ['position' => $position++];
             }
 
@@ -613,7 +665,7 @@ final class CssInliner
     /**
      * @return list<Declaration>
      */
-    private static function parseDeclarationList(string $text): array
+    private static function parseDeclarationList(string $text, ?InlineCssBudget $budget = null): array
     {
         $declarations = [];
 
@@ -630,6 +682,8 @@ final class CssInliner
             if ('' === $name || '' === $value) {
                 continue;
             }
+
+            $budget?->spendDeclarations(1);
 
             $important = 1 === preg_match('/!important$/', $value);
 

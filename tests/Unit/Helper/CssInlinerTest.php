@@ -14,6 +14,9 @@ declare(strict_types=1);
 namespace PhpMjml\Tests\Unit\Helper;
 
 use PhpMjml\Helper\CssInliner;
+use PhpMjml\Security\InlineCssBudget;
+use PhpMjml\Security\LimitExceededException;
+use PhpMjml\Security\UrlValidator;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -123,5 +126,75 @@ final class CssInlinerTest extends TestCase
         $html = CssInliner::inline('<p class="a">x</p>', ['.a { color: red; }', 'p { color: blue; }'], $errors);
 
         $this->assertSame('<p class="a" style="color: red;">x</p>', $html);
+    }
+
+    public function testVariableExpansionIsLimited(): void
+    {
+        $css = 'p { --a: '.str_repeat('x', 1000).'; color: '.str_repeat('var(--a) ', 100).'; }';
+        $errors = [];
+
+        $this->expectException(LimitExceededException::class);
+        $this->expectExceptionMessage('var() expansion');
+
+        CssInliner::inline('<p>x</p>', [$css], $errors, budget: new InlineCssBudget(maxVariableBytes: 100_000));
+    }
+
+    #[DataProvider('tooManyDeclarationsProvider')]
+    public function testDeclarationsAreLimited(string $html, string $css): void
+    {
+        $errors = [];
+
+        $this->expectException(LimitExceededException::class);
+        $this->expectExceptionMessage('declaration count');
+
+        CssInliner::inline($html, [$css], $errors, budget: new InlineCssBudget(maxDeclarations: 50));
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function tooManyDeclarationsProvider(): array
+    {
+        return [
+            'in the stylesheet' => ['<p>x</p>', 'b { '.str_repeat('color: red;', 51).' }'],
+            'in a style attribute' => ['<p style="'.str_repeat('color: red;', 50).'">x</p>', 'p { margin: 0; }'],
+            'applied to many elements' => [str_repeat('<p>x</p>', 50), 'p { margin: 0; }'],
+        ];
+    }
+
+    public function testDeeplyNestedNotIsReportedAndSkipped(): void
+    {
+        $errors = [];
+
+        $html = CssInliner::inline('<p>x</p>', [str_repeat(':not(', 20_000).'p'.str_repeat(')', 20_000).' { color: red; } p { margin: 0; }'], $errors);
+
+        $this->assertSame('<p style="margin: 0;">x</p>', $html);
+        $this->assertCount(1, $errors);
+        $this->assertStringContainsString(':not() is nested more than', $errors[0]);
+    }
+
+    #[DataProvider('dangerousBackgroundProvider')]
+    public function testDangerousUrlIsNotCopiedToTheBackgroundAttribute(string $value): void
+    {
+        $errors = [];
+
+        $html = CssInliner::inline('<table><tbody><tr><td>x</td></tr></tbody></table>', ['td { background-image: '.$value.'; }'], $errors, urlValidator: new UrlValidator());
+
+        $this->assertStringNotContainsString('background="', $html);
+        $this->assertCount(1, $errors);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function dangerousBackgroundProvider(): array
+    {
+        return [
+            'url()' => ['url(javascript:alert)'],
+            'quoted url()' => ['url("javascript:alert(1)")'],
+            'leading space' => ['url( javascript:alert(1))'],
+            'upper case scheme' => ['url(JavaScript:alert(1))'],
+            'bare value' => ['javascript:alert(1)'],
+        ];
     }
 }

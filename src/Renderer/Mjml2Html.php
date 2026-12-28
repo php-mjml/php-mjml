@@ -28,6 +28,7 @@ use PhpMjml\Helper\OutlookConditionalHelper;
 use PhpMjml\Parser\MjmlParser;
 use PhpMjml\Parser\Node;
 use PhpMjml\Preset\CorePreset;
+use PhpMjml\Security\InlineCssBudget;
 use PhpMjml\Security\LimitExceededException;
 use PhpMjml\Security\UrlValidator;
 use Symfony\Component\DomCrawler\Crawler;
@@ -260,6 +261,8 @@ final class Mjml2Html
             $context->renderOptions->maxInlineCssRules,
             ['lang' => $context->getLang(), 'dir' => $context->getDir()],
             $context->globalData->bodyAttributes,
+            new InlineCssBudget($context->renderOptions->maxInlineCssDeclarations, $context->renderOptions->maxInlineCssVariableBytes),
+            $context->renderOptions->urlValidator,
         );
 
         foreach ($errors as $error) {
