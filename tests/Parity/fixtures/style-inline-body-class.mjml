@@ -1,0 +1,15 @@
+<mjml>
+  <mj-head>
+    <mj-style inline="inline">
+      .footer div { color: #0000ff !important; }
+      .dark .footer div { color: #ffffff !important; }
+    </mj-style>
+  </mj-head>
+  <mj-body css-class="dark" background-color="#000000">
+    <mj-section css-class="footer">
+      <mj-column>
+        <mj-text>Thank you</mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>

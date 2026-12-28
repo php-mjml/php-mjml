@@ -40,7 +40,7 @@ PHP-MJML is designed for **trusted input** by default. Like the JavaScript MJML 
 | CSS property injection (`color="red;background:url(...)"`) | Low | `ValidationLevel::Strict` rejects values not matching the attribute type |
 | XXE / external DTD | None | Document type declarations are rejected |
 | Entity expansion (billion laughs, quadratic blowup) | None | Document type declarations are rejected |
-| Resource exhaustion | Mitigated | Input size, carousel and inline CSS limits (see RenderOptions) |
+| Resource exhaustion | Mitigated | Input size, carousel and inline CSS (rules, declarations, `var()` expansion) limits (see RenderOptions) |
 
 ## Rendering User-Supplied MJML
 

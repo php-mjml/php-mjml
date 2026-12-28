@@ -1,0 +1,16 @@
+<mjml>
+  <mj-head>
+    <mj-font name="Ubuntu" href="https://fonts.googleapis.com/css?family=Ubuntu:300,400,500,700" />
+    <mj-style inline="inline">
+      .title div { color: #0b1f3a !important; font-family: Georgia, serif !important; }
+      .title div { color: #ff0000; }
+    </mj-style>
+  </mj-head>
+  <mj-body>
+    <mj-section>
+      <mj-column>
+        <mj-text css-class="title" font-family="Ubuntu, Helvetica, Arial, sans-serif" color="#555555">Hello</mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>

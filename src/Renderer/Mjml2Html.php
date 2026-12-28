@@ -28,6 +28,7 @@ use PhpMjml\Helper\OutlookConditionalHelper;
 use PhpMjml\Parser\MjmlParser;
 use PhpMjml\Parser\Node;
 use PhpMjml\Preset\CorePreset;
+use PhpMjml\Security\InlineCssBudget;
 use PhpMjml\Security\LimitExceededException;
 use PhpMjml\Security\UrlValidator;
 use Symfony\Component\DomCrawler\Crawler;
@@ -107,6 +108,9 @@ final class Mjml2Html
         // Apply custom HTML attributes from mj-html-attributes
         $bodyHtml = $this->applyHtmlAttributes($bodyHtml, $context);
 
+        // MJML picks the fonts to import before inlining, so a font that inline CSS overrides is still imported
+        $fonts = $this->buildFonts($bodyHtml, $context);
+
         // Inline CSS from mj-style inline="inline"
         $bodyHtml = $this->applyInlineStyles($bodyHtml, $context);
 
@@ -114,7 +118,7 @@ final class Mjml2Html
         $bodyHtml = OutlookConditionalHelper::mergeConditionals($bodyHtml);
 
         // Build final HTML
-        $html = $this->buildSkeleton($bodyHtml, $context, $this->buildBeforeDoctype($ast));
+        $html = $this->buildSkeleton($bodyHtml, $context, $fonts, $this->buildBeforeDoctype($ast));
 
         return new RenderResult(
             html: $html,
@@ -250,7 +254,16 @@ final class Mjml2Html
         }
 
         $errors = [];
-        $html = CssInliner::inline($html, $inlineStyles, $errors, $context->renderOptions->maxInlineCssRules);
+        $html = CssInliner::inline(
+            $html,
+            $inlineStyles,
+            $errors,
+            $context->renderOptions->maxInlineCssRules,
+            ['lang' => $context->getLang(), 'dir' => $context->getDir()],
+            $context->globalData->bodyAttributes,
+            new InlineCssBudget($context->renderOptions->maxInlineCssDeclarations, $context->renderOptions->maxInlineCssVariableBytes),
+            $context->renderOptions->urlValidator,
+        );
 
         foreach ($errors as $error) {
             $context->globalData->addError($error);
@@ -565,12 +578,11 @@ final class Mjml2Html
         return [] !== $contents ? implode("\n", $contents)."\n" : '';
     }
 
-    private function buildSkeleton(string $bodyHtml, RenderContext $context, string $beforeDoctype = ''): string
+    private function buildSkeleton(string $bodyHtml, RenderContext $context, string $fonts, string $beforeDoctype = ''): string
     {
         $title = htmlspecialchars($context->getTitle(), \ENT_QUOTES, 'UTF-8');
         $preview = '' !== $context->getPreview() ? $this->buildPreview($context->getPreview()) : '';
         $styles = $this->buildStyles();
-        $fonts = $this->buildFonts($bodyHtml, $context);
         $mediaQueries = $this->buildMediaQueries($context);
         $componentHeadStyles = $this->buildComponentHeadStyles($context);
         $styleTags = $this->buildStyleTags($context);
@@ -630,9 +642,9 @@ HTML;
     }
 
     /**
-     * Build font tags by detecting which fonts are used in the content.
+     * Build font tags by detecting which fonts are used in the content or in the inline CSS.
      *
-     * @param string $content The rendered body HTML content
+     * @param string $content The rendered body HTML content, before CSS inlining
      */
     private function buildFonts(string $content, RenderContext $context): string
     {
@@ -651,7 +663,7 @@ HTML;
         foreach ($fonts as $fontName => $fontUrl) {
             // Check if font is used in font-family declarations
             $pattern = '/font-family:[^;}]*'.preg_quote($fontName, '/').'/i';
-            if (preg_match($pattern, $decodedContent)) {
+            if (preg_match($pattern, $decodedContent) || $this->inlineStylesMatch($pattern, $context)) {
                 $toImport[] = $fontUrl;
             }
         }
@@ -676,6 +688,17 @@ HTML;
 </style>
 <!--<![endif]-->
 HTML;
+    }
+
+    private function inlineStylesMatch(string $pattern, RenderContext $context): bool
+    {
+        foreach ($context->globalData->inlineStyles as $css) {
+            if (1 === preg_match($pattern, $css)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function buildStyles(): string

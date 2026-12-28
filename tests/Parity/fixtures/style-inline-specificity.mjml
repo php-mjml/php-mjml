@@ -1,0 +1,17 @@
+<mjml>
+  <mj-head>
+    <mj-style inline="inline">
+      .note .link { color: blue; }
+      .link { color: red; text-decoration: none; }
+      .note a:hover { color: green; }
+      @media only screen and (max-width: 480px) { .link { color: purple; } }
+    </mj-style>
+  </mj-head>
+  <mj-body>
+    <mj-section>
+      <mj-column>
+        <mj-text css-class="note"><a class="link" href="https://example.com" style="font-weight: bold;">Link</a></mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>
