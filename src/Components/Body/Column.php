@@ -15,6 +15,7 @@ namespace PhpMjml\Components\Body;
 
 use PhpMjml\Component\BodyComponent;
 use PhpMjml\Component\ComponentInterface;
+use PhpMjml\Helper\JsNumber;
 use PhpMjml\Helper\WidthParser;
 
 /**
@@ -199,8 +200,7 @@ final class Column extends BodyComponent
 
         return match ($parsed['unit']) {
             '%' => $width,
-            'px' => \sprintf('%d%%', (int) (($parsed['parsedWidth'] / $this->getContainerWidth()) * 100)),
-            default => \sprintf('%d%%', (int) (($parsed['parsedWidth'] / $this->getContainerWidth()) * 100)),
+            default => JsNumber::toString(JsNumber::toFixed($parsed['parsedWidth'] / $this->getContainerWidth() * 100, 6)).'%',
         };
     }
 
